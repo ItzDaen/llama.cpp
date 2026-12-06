@@ -3741,6 +3741,20 @@ int32_t llama_model_n_layer_nextn(const llama_model * model) {
     return model->hparams.n_layer_nextn;
 }
 
+bool llama_model_layer_is_recurrent(const llama_model * model, int32_t layer) {
+    if (layer < 0 || (uint32_t) layer >= model->hparams.n_layer_all) {
+        return false;
+    }
+    return model->hparams.is_recr((uint32_t) layer);
+}
+
+bool llama_model_layer_is_ple(const llama_model * model, int32_t layer) {
+    if (layer < 0 || (uint32_t) layer >= model->hparams.n_layer_all) {
+        return false;
+    }
+    return model->hparams.is_ple((uint32_t) layer);
+}
+
 llama_dflash_variant llama_model_dflash_variant(const llama_model * model) {
     const auto * dflash = dynamic_cast<const llama_model_dflash *>(model);
     if (dflash == nullptr) {

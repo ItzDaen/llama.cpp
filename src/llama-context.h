@@ -280,6 +280,9 @@ public:
     // can reuse the llm_graph_result instance of the context (for example to update a memory module)
     llm_graph_result * get_gf_res_reserve() const;
 
+    // MoE routing telemetry: top-k tensor of the last graph for a layer, or nullptr.
+    const ggml_tensor * get_moe_topk(int32_t layer) const;
+
     // returns the result of ggml_backend_sched_graph_compute_async execution
     ggml_status graph_compute(ggml_cgraph * gf, bool batched);
 
@@ -349,6 +352,11 @@ private:
 
     llama_memory_ptr memory;
     llama_moe_cache_ptr moe_cache;
+
+    // MoE routing telemetry: top-k tensors of the last graph, indexed by layer.
+    // The pointers stay valid until the next graph rebuild; they are only read
+    // after the server has synchronized the context.
+    mutable std::vector<ggml_tensor *> moe_topk;
 
     // decode output (2-dimensional array: [n_outputs][n_vocab])
     buffer_view<float> logits = {nullptr, 0};

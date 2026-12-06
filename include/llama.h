@@ -426,6 +426,7 @@ extern "C" {
         bool kv_unified;  // use a unified buffer across the input sequences when computing the attention
                           // try to disable when n_seq_max > 1 for improved performance when the sequences do not share a large prefix
                           // ref: https://github.com/ggml-org/llama.cpp/pull/14363
+        bool moe_telemetry; // keep the MoE top-k expert ids of the last graph readable via llama_get_moe_topk()
 
         // [EXPERIMENTAL]
         // backend sampler chain configuration (make sure the caller keeps the sampler chains alive)
@@ -589,6 +590,18 @@ extern "C" {
     LLAMA_API uint32_t llama_n_seq_max  (const struct llama_context * ctx);
     LLAMA_API uint32_t llama_n_rs_seq   (const struct llama_context * ctx);
 
+    // MoE routing telemetry (requires llama_context_params.moe_telemetry).
+    // Copies the top-k expert ids of the last computed graph for one layer.
+    // Layout: [n_tokens][n_expert_used], row-major.
+    // Returns the number of ids written, -1 if unavailable, -2 if the output buffer is too small.
+    LLAMA_API int32_t llama_get_moe_topk(
+            struct llama_context * ctx,
+            int32_t layer,
+            int32_t * out,
+            int32_t out_capacity,
+            int32_t * out_n_tokens,
+            int32_t * out_n_expert_used);
+
     LLAMA_API const struct llama_model * llama_get_model   (const struct llama_context * ctx);
     LLAMA_API           llama_memory_t   llama_get_memory  (const struct llama_context * ctx);
     LLAMA_API  enum llama_pooling_type   llama_pooling_type(const struct llama_context * ctx); // TODO: rename to llama_get_pooling_type
@@ -602,6 +615,10 @@ extern "C" {
     LLAMA_API int32_t llama_model_n_embd_out   (const struct llama_model * model);
     LLAMA_API int32_t llama_model_n_layer      (const struct llama_model * model);
     LLAMA_API int32_t llama_model_n_layer_nextn(const struct llama_model * model);
+
+    // Per-layer architecture flags. Return false for an out-of-range layer.
+    LLAMA_API bool llama_model_layer_is_recurrent(const struct llama_model * model, int32_t layer);
+    LLAMA_API bool llama_model_layer_is_ple      (const struct llama_model * model, int32_t layer);
     LLAMA_API int32_t llama_model_n_head       (const struct llama_model * model);
     LLAMA_API int32_t llama_model_n_head_kv    (const struct llama_model * model);
     LLAMA_API int32_t llama_model_n_swa        (const struct llama_model * model);

@@ -3665,6 +3665,23 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_ENDPOINT_METRICS"));
     add_opt(common_arg(
+        {"--routing-telemetry"},
+        string_format("expose real MoE top-k expert routing via GET /telemetry (default: %s)", params.routing_telemetry ? "enabled" : "disabled"),
+        [](common_params & params) {
+            params.routing_telemetry = true;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_ROUTING_TELEMETRY"));
+    add_opt(common_arg(
+        {"--routing-telemetry-stride"}, "N",
+        string_format("sample routing every N decode tokens (default: %d)", params.routing_telemetry_stride),
+        [](common_params & params, int value) {
+            if (value < 1) {
+                throw std::invalid_argument("invalid value");
+            }
+            params.routing_telemetry_stride = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_ROUTING_TELEMETRY_STRIDE"));
+    add_opt(common_arg(
         {"--props"},
         string_format("enable changing global properties via POST /props (default: %s)", params.endpoint_props ? "enabled" : "disabled"),
         [](common_params & params) {

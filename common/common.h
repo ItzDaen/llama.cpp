@@ -520,6 +520,9 @@ struct common_params {
     ggml_backend_sched_eval_callback cb_eval = nullptr;
     void * cb_eval_user_data                 = nullptr;
 
+    bool routing_telemetry = false; // expose MoE top-k expert ids via /telemetry
+    int32_t routing_telemetry_stride = 1; // sample one decode token every N
+
     ggml_numa_strategy numa = GGML_NUMA_STRATEGY_DISABLED;
 
     enum llama_rope_scaling_type rope_scaling_type = LLAMA_ROPE_SCALING_TYPE_UNSPECIFIED;

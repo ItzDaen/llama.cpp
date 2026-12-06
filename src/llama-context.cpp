@@ -231,6 +231,9 @@ llama_context::llama_context(
 
     cparams.cb_eval           = params.cb_eval;
     cparams.cb_eval_user_data = params.cb_eval_user_data;
+    cparams.moe_telemetry     = params.moe_telemetry;
+
+    moe_topk.resize(hparams.n_layer_all, nullptr);
 
     cparams.ctx_other = nullptr;
 
@@ -2969,6 +2972,13 @@ llm_graph_result * llama_context::get_gf_res_reserve() const {
     return static_cast<llm_graph_result *>(gf_res_reserve.get());
 }
 
+const ggml_tensor * llama_context::get_moe_topk(int32_t layer) const {
+    if (layer < 0 || (size_t) layer >= moe_topk.size()) {
+        return nullptr;
+    }
+    return moe_topk[layer];
+}
+
 llm_graph_result * llama_context::get_gf_res_prev() {
     return gf_res_prev[n_outputs > 0].get();
 }
@@ -3285,6 +3295,14 @@ llm_graph_cb llama_context::graph_get_cb() const {
             ggml_format_name(cur, "%s-%d", name, il);
         } else {
             ggml_set_name(cur, name);
+        }
+
+        // Keep the MoE top-k tensor alive until the caller has read it after the graph completes.
+        if (cparams.moe_telemetry && il >= 0 && strcmp(name, "ffn_moe_topk") == 0) {
+            if ((size_t) il < moe_topk.size()) {
+                moe_topk[il] = cur;
+            }
+            ggml_set_output(cur);
         }
 
         // - norm may be automatically assigned to the backend of the previous layer, increasing data transfer between backends
@@ -4490,6 +4508,7 @@ llama_context_params llama_context_default_params() {
         /*.op_offload                  =*/ true,
         /*.swa_full                    =*/ true,
         /*.kv_unified                  =*/ false,
+        /*.moe_telemetry               =*/ false,
         /*.sampler                     =*/ nullptr,
         /*.n_sampler                   =*/ 0,
         /*.ctx_other                   =*/ nullptr,
@@ -4670,6 +4689,44 @@ uint32_t llama_n_seq_max(const llama_context * ctx) {
 
 uint32_t llama_n_rs_seq(const llama_context * ctx) {
     return ctx->get_cparams().n_rs_seq;
+}
+
+int32_t llama_get_moe_topk(
+        llama_context * ctx,
+        int32_t layer,
+        int32_t * out,
+        int32_t out_capacity,
+        int32_t * out_n_tokens,
+        int32_t * out_n_expert_used) {
+    if (ctx == nullptr || out == nullptr || out_capacity < 0) {
+        return -1;
+    }
+
+    const ggml_tensor * t = ctx->get_moe_topk(layer);
+    if (t == nullptr || t->type != GGML_TYPE_I32 || t->buffer == nullptr || !ggml_is_contiguous(t)) {
+        return -1;
+    }
+
+    const int64_t n_tokens = t->ne[1];
+    const int64_t n_used   = t->ne[0];
+    if (n_tokens <= 0 || n_used <= 0) {
+        return -1;
+    }
+    if (n_tokens * n_used > (int64_t) out_capacity ||
+        ggml_nbytes(t) > (size_t) out_capacity * sizeof(int32_t)) {
+        return -2;
+    }
+
+    ggml_backend_tensor_get(t, out, 0, ggml_nbytes(t));
+
+    if (out_n_tokens != nullptr) {
+        *out_n_tokens = (int32_t) n_tokens;
+    }
+    if (out_n_expert_used != nullptr) {
+        *out_n_expert_used = (int32_t) n_used;
+    }
+
+    return (int32_t) (n_tokens * n_used);
 }
 
 const llama_model * llama_get_model(const llama_context * ctx) {

@@ -3,6 +3,7 @@
 #include "server-http.h"
 #include "server-task.h"
 #include "server-queue.h"
+#include "server-telemetry.h"
 
 #include "json.h"
 
@@ -89,6 +90,9 @@ struct server_context {
     // not thread-safe, should only be used from the main thread
     server_context_meta get_meta() const;
 
+    // MoE routing telemetry snapshot, thread-safe.
+    json get_routing_telemetry();
+
     // note: must be set before load_model() is called
     void set_state_callback(server_state_callback_t callback);
 
@@ -116,6 +120,7 @@ struct server_routes {
     server_http_context::handler_t get_health;
     server_http_context::handler_t get_metrics;
     server_http_context::handler_t get_slots;
+    server_http_context::handler_t get_telemetry;
     server_http_context::handler_t post_slots;
     server_http_context::handler_t get_props;
     server_http_context::handler_t post_props;

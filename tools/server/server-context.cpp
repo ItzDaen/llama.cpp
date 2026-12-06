@@ -854,6 +854,9 @@ struct server_slot {
         if (ptask) {
             res["id_task"] = ptask->id;
             res["n_prompt_tokens"]           = (int32_t) prompt.tokens.size();
+            // Full prompt length of the current task. prompt.tokens only grows
+            // while the prompt is evaluated, so it cannot be used as the total.
+            res["n_prompt_tokens_total"]     = ptask->n_tokens();
             res["n_prompt_tokens_processed"] = stats.n_prompt_processed;
             res["n_prompt_tokens_cache"]     = stats.n_prompt_cached;
             res["params"] = ptask->params.to_json(only_metrics);
@@ -1099,6 +1102,10 @@ public:
         return metrics;
     }
 
+    json get_routing_telemetry() {
+        return routing_telemetry.snapshot();
+    }
+
     void reset_metrics_bucket() {
         metrics.reset_bucket();
     }
@@ -1150,6 +1157,9 @@ private:
 
     server_metrics metrics;
 
+    server_routing_telemetry routing_telemetry;
+    uint64_t routing_telemetry_decode_step = 0;
+
     // queued prompt stats - llama_decode() is async, so the timing is only valid after a sync
     // note: kept out of server_metrics, which is copied as-is into the task result
     int64_t  t_decode_start  = 0; // start of the last submitted decode
@@ -1169,6 +1179,9 @@ private:
     int64_t t_last_load_progress_ms = 0;
 
     void destroy() {
+        routing_telemetry.reset();
+        routing_telemetry_decode_step = 0;
+
         spec.reset();
         spec_init.reset();
 
@@ -1365,6 +1378,12 @@ private:
 
         n_ctx = llama_n_ctx(ctx_tgt);
 
+        if (params_base.routing_telemetry) {
+            routing_telemetry.init(model_tgt, n_ctx);
+        } else {
+            routing_telemetry.reset();
+        }
+
         add_bos_token = llama_vocab_get_add_bos(vocab);
 
         if (has_spec) {
@@ -1374,6 +1393,7 @@ private:
 
             {
                 common_params params_dft = common_base_params_to_speculative(params_base);
+                params_dft.routing_telemetry = false; // only the target context is sampled
 
                 // progress callback
                 params_dft.load_progress_callback           = load_progress_callback;
@@ -4670,6 +4690,22 @@ private:
             if (ret == 0 && has_output) {
                 llama_synchronize(ctx_tgt);
             }
+            if (ret == 0 && params_base.routing_telemetry) {
+                const int32_t stride = std::max(1, params_base.routing_telemetry_stride);
+                bool capture = true;
+                if (has_output) {
+                    capture = routing_telemetry_decode_step % (uint64_t) stride == 0;
+                    routing_telemetry_decode_step++;
+                }
+                if (capture) {
+                    // Prefill does not need a sync for sampling, but the routing
+                    // tensors must be complete before they are copied to the host.
+                    if (!has_output) {
+                        llama_synchronize(ctx_tgt);
+                    }
+                    routing_telemetry.capture(ctx_tgt, !has_output);
+                }
+            }
         });
 
         if (ret != 0) {
@@ -5192,6 +5228,13 @@ llama_context * server_context::get_llama_context() const {
 
 server_response_reader server_context::get_response_reader() {
     return impl->get_response_reader();
+}
+
+json server_context::get_routing_telemetry() {
+    if (!impl) {
+        return json{{"enabled", false}};
+    }
+    return impl->routing_telemetry.snapshot();
 }
 
 server_context_meta server_context::get_meta() const {
@@ -5808,6 +5851,12 @@ void server_routes::init_routes() {
             res->data = res_task->to_metrics();
         }
 
+        return res;
+    };
+
+    this->get_telemetry = [this](const server_http_req &) {
+        auto res = create_response(true);
+        res->ok(ctx_server.get_routing_telemetry());
         return res;
     };
 
